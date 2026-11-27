@@ -9,6 +9,16 @@ class ReviewCreate(BaseModel):
     note: str = Field(min_length=4, max_length=1000)
 
 
-class ReviewInfo(ReviewCreate):
+class QuotaInfo(BaseModel):
+    quota_key: str
+    used: int
+    limit: int
+    remaining: int
+
+
+class ReviewInfo(BaseModel):
     run_id: int
+    decision: Decision
+    note: str
     created_at: str
+    quota: QuotaInfo | None = None

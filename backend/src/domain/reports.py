@@ -1,6 +1,7 @@
 """Prepare scalar rows for the review screen and CSV export."""
 
-from .encoding import EncodedRow, History, smoothed_rate
+from .differential_privacy import PrivateReference
+from .encoding import EncodedRow
 from .settings import FEATURES, FIELDS
 
 TRACE_LABELS = {
@@ -8,11 +9,11 @@ TRACE_LABELS = {
     "batch_id": FIELDS["batch_id"],
     "plate_code": FIELDS["plate_code"],
     "ink_code": FIELDS["ink_code"],
-    "reference_rate": "参考返印率",
+    "reference_rate": "加噪参考返印率",
     "plate_code_rate": "印版编码",
-    "plate_code_support": "印版参考件数",
+    "plate_code_support": "印版加噪参考件数",
     "ink_code_rate": "油墨编码",
-    "ink_code_support": "油墨参考件数",
+    "ink_code_support": "油墨加噪参考件数",
 }
 
 
@@ -59,42 +60,45 @@ def review_queue(rows: list[EncodedRow], threshold: float) -> tuple[dict, int]:
     return table("first_piece_queue", "印刷班首件复核名单", labels, queue), prioritized
 
 
-def frozen_codebook(history: History, weight: float) -> dict:
+def frozen_codebook(key: str, title: str, reference: PrivateReference, weight: float,
+                    features: tuple[str, ...]) -> dict:
     labels = {
         "feature": "类别字段",
         "code": "类别编号",
-        "support": "历史件数",
-        "reprints": "历史返印件数",
-        "reference_rate": "冻结历史返印率",
+        "support": "加噪历史件数",
+        "reprints": "加噪历史返印件数",
+        "reference_rate": "冻结加噪返印率",
         "encoded_rate": "平滑编码",
     }
+    prior = reference.prior
     rows = []
-    for field in FEATURES:
+    for field in features:
         rows.append({
             "feature": FIELDS[field], "code": "历史未见类别", "support": 0, "reprints": 0,
-            "reference_rate": round(history.prior, 6), "encoded_rate": round(history.prior, 6),
+            "reference_rate": round(prior, 6), "encoded_rate": round(prior, 6),
         })
-        for (category_field, code), count in sorted(history.categories.items()):
+        for (category_field, code), count in sorted(reference.categories.items()):
             if category_field == field:
+                rate = prior if count.rows == 0 else (count.positives + weight * prior) / (count.rows + weight)
                 rows.append({
                     "feature": FIELDS[field], "code": code, "support": count.rows,
-                    "reprints": count.positives, "reference_rate": round(history.prior, 6),
-                    "encoded_rate": round(smoothed_rate(count, history.prior, weight), 6),
+                    "reprints": count.positives, "reference_rate": round(prior, 6),
+                    "encoded_rate": round(rate, 6),
                 })
-    return table("frozen_codebook", "冻结历史编码表", labels, rows)
+    return table(key, title, labels, rows)
 
 
 def comparison_table(rows: list[dict]) -> dict:
     labels = {
         "scope": "留出范围",
         "rows": "首件数",
-        "reprints": "返印件数",
-        "baseline_brier": "历史均值 Brier",
+        "reprints": "精确返印件数（对印刷班遮蔽）",
+        "baseline_brier": "加噪历史均值 Brier",
         "plate_code_brier": "印版编码 Brier",
-        "plate_code_brier_delta": "印版减历史均值",
+        "plate_code_brier_delta": "印版减加噪历史均值",
         "plate_code_fallbacks": "印版回退件数",
         "ink_code_brier": "油墨编码 Brier",
-        "ink_code_brier_delta": "油墨减历史均值",
+        "ink_code_brier_delta": "油墨减加噪历史均值",
         "ink_code_fallbacks": "油墨回退件数",
     }
     return table("holdout_comparison", "留出批次误差对照", labels, rows)

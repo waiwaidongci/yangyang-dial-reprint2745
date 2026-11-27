@@ -1,5 +1,7 @@
 """Parse site identifiers and keep production batches within one cohort."""
 
+import hashlib
+import json
 import re
 from collections import Counter
 
@@ -7,6 +9,8 @@ from .settings import COLUMNS, FIELDS
 
 CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SPLITS = {"train": "历史拟合", "holdout": "留出评估", "pending": "待检首件"}
+# 额度口径只含批号、件号和印版/油墨类别；返印标签整体替换不改变该键。
+QUOTA_KEY_COLUMNS = ("id", "batch_id", "plate_code", "ink_code")
 
 
 def parse_code(value, label: str, line: int) -> str:
@@ -59,3 +63,11 @@ def normalize_rows(rows: list[dict]) -> list[dict]:
     if row_counts["holdout"] < 2:
         raise ValueError("留出评估至少需要 2 条来自独立批次的已确认记录。")
     return normalized
+
+
+def quota_key_for(rows: list[dict]) -> str:
+    """批号、件号和类别固定时，整批替换返印标签得到同一口径键（与行序无关）。"""
+    ordered = sorted(([row[column] for column in QUOTA_KEY_COLUMNS] for row in rows),
+                     key=lambda values: values[0])
+    payload = json.dumps(ordered, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()

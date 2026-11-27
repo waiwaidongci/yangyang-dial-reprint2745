@@ -3,13 +3,14 @@ import json
 
 from sqlalchemy import select
 
-from src.domain.project import normalize_rows, SPEC
+from src.domain.project import normalize_rows, quota_key_for, SPEC
 from src.models.dataset import Dataset
 from src.utils.csv_files import read_rows
 
 
 def overview(dataset):
-    return {'id': dataset.id, 'name': dataset.name, 'checksum': dataset.checksum, 'count': len(dataset.rows)}
+    return {'id': dataset.id, 'name': dataset.name, 'checksum': dataset.checksum,
+            'quota_key': dataset.quota_key, 'count': len(dataset.rows)}
 
 
 def list_datasets(session):
@@ -26,7 +27,8 @@ def get_dataset(session, dataset_id):
 def add_dataset(session, name, rows, owner):
     normalized = normalize_rows(rows)
     encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True, allow_nan=False).encode()
-    dataset = Dataset(name=name, rows=normalized, checksum=hashlib.sha256(encoded).hexdigest(), created_by=owner)
+    dataset = Dataset(name=name, rows=normalized, checksum=hashlib.sha256(encoded).hexdigest(),
+                      quota_key=quota_key_for(normalized), created_by=owner)
     session.add(dataset)
     session.flush()
     return dataset

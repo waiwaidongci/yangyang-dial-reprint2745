@@ -9,19 +9,26 @@ from src.models.review import Review
 from src.models.run import Run
 from src.services.catalog import get_dataset
 from src.services.execution import calculate
+from src.services.quotas import quota_status
+from src.services.redaction import redact_table
 from src.utils.time import utc_stamp
 
 
-def run_info(run, review):
+def run_info(session, run, review):
     fields = ('id', 'label', 'dataset_id', 'created_at', 'status', 'settings')
-    return {**{key: getattr(run, key) for key in fields}, 'decision': review.decision if review else None}
+    info = {**{key: getattr(run, key) for key in fields},
+            'decision': review.decision if review else None}
+    if review is not None and review.decision == Decision.APPROVED:
+        source = get_dataset(session, run.dataset_id)
+        info['quota'] = quota_status(session, source.quota_key)
+    return info
 
 
 def list_runs(session, actor):
     statement = select(Run, Review).outerjoin(Review, Run.id == Review.run_id).order_by(Run.id.desc()).limit(100)
     if actor.role == Role.VIEWER:
         statement = statement.where(Review.decision == Decision.APPROVED)
-    return [run_info(run, review) for run, review in session.execute(statement)]
+    return [run_info(session, run, review) for run, review in session.execute(statement)]
 
 
 def get_run(session, run_id, actor):
@@ -59,7 +66,7 @@ def create_run(session, payload, actor):
               status=RunStatus.FAILED if error is not None else RunStatus.COMPLETED)
     session.add(run)
     session.commit()
-    return run_info(run, None)
+    return run_info(session, run, None)
 
 
 def export_table(session, run_id, key, actor):
@@ -68,5 +75,5 @@ def export_table(session, run_id, key, actor):
         raise HTTPException(409, '复核通过后可下载正式 CSV')
     for table in run.result['tables']:
         if table['key'] == key:
-            return table
+            return redact_table(table) if actor.role == Role.VIEWER else table
     raise LookupError('找不到结果表')
